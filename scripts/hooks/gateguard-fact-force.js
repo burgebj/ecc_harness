@@ -26,6 +26,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { extractCommandSubstitutions, extractSubshellGroups, extractBraceGroups } = require('../lib/shell-substitution');
+const { stripHeredocBodies } = require('./gateguard-heredoc');
 
 // Session state — scoped per session to avoid cross-session races.
 const STATE_DIR = process.env.GATEGUARD_STATE_DIR || path.join(process.env.HOME || process.env.USERPROFILE || '/tmp', '.gateguard');
@@ -672,7 +673,8 @@ function isDestructiveBash(command) {
   // after quoting AND subshell delimiters are normalized so phrases
   // inside `$(...)` or backticks are also caught.
   const raw = String(command || '');
-  const flattened = explodeSubshells(stripQuotedStrings(raw));
+  const executable = stripHeredocBodies(raw);
+  const flattened = explodeSubshells(stripQuotedStrings(executable));
   if (DESTRUCTIVE_SQL_DD.test(flattened)) return true;
 
   // Operator-supplied additional destructive patterns. Same scope as the
@@ -687,7 +689,7 @@ function isDestructiveBash(command) {
   // isDestructiveFindExec would turn `find . -exec 'rm' {} \;` into `find . -exec  {} \;`
   // — the binary name disappears and the check returns false.  Using raw body text avoids
   // that false-negative while also catching `&&`, `;`, `|`, and `||` compound forms.
-  const bodies = collectExecutableBodies(raw);
+  const bodies = collectExecutableBodies(executable);
   for (const body of bodies) {
     for (const rawSeg of body
       .split(/[;|&]+/)
@@ -709,7 +711,7 @@ function isDestructiveBash(command) {
 
   // Quote-aware pass: closes the quoted-command-word, newline-separator,
   // quoted-find-exec, and sh/bash -c bypasses (GHSA-4v57-ph3x-gf55).
-  if (isDestructiveQuoteAware(raw)) return true;
+  if (isDestructiveQuoteAware(executable)) return true;
 
   return false;
 }
